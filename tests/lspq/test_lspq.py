@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """The lspq checks: pyright gets the project's venv, its settings pull is answered while lspq waits, LSPQ_GOFLAGS
-wins over GOFLAGS, and an empty workspaceSymbol on Python says why.
+wins over GOFLAGS, an empty workspaceSymbol on Python says why, and jdtls runs on a Java new enough for it.
 
   python3 tests/lspq/test_lspq.py
 
-Most of them run the real command line against a stand-in language server that logs what it receives. The last one
-needs pyright-langserver and is skipped without it.
+Most of them run the real command line against a stand-in language server that logs what it receives. The last two
+need pyright-langserver, and jdtls with Homebrew's openjdk 25 or newer. Each is skipped without them.
 """
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -127,6 +129,61 @@ class GoFlags(Project):
         self.assertEqual(self.flags(GOFLAGS="-mod=vendor"), "-mod=vendor")
 
 
+class ServerJava(unittest.TestCase):
+    """Which JDK build_env picks, over stand-in installs whose java only reports its version."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.lspq = load()
+
+    def jdk(self, path, major):
+        home = self.tmp / path
+        (home / "bin").mkdir(parents=True)
+        (home / "bin/java").write_text(f"#!/bin/sh\necho 'openjdk version \"{major}.0.1\"' >&2\n")
+        (home / "bin/java").chmod(0o755)
+        return str(home)
+
+    def pick(self, lang, **env):
+        clean = {k: v for k, v in os.environ.items() if k not in ("JAVA_HOME", "LSPQ_JAVA_HOME")}
+        with mock.patch.dict(os.environ, {**clean, **env}, clear=True), \
+                mock.patch.object(self.lspq, "JAVA_ROOTS", [self.tmp / "mise"]), \
+                mock.patch.object(self.lspq, "HOMEBREW_PREFIXES", [self.tmp / "brew"], create=True), \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            return self.lspq.build_env(lang, self.tmp).get("JAVA_HOME"), err.getvalue()
+
+    def test_jdtls_skips_java_21_for_homebrews_newer_one(self):
+        old = self.jdk("mise/21.0.2", 21)
+        for keg in ("libexec/openjdk.jdk/Contents/Home", "libexec"):  # macOS, then Linux
+            with self.subTest(keg):
+                new = self.jdk(f"brew/opt/openjdk/{keg}", 27)
+                self.assertEqual(self.pick("java", JAVA_HOME=old)[0], new)
+                shutil.rmtree(self.tmp / "brew")
+
+    def test_jdtls_takes_a_version_managers_java_before_homebrews(self):
+        self.jdk("brew/opt/openjdk/libexec", 27)
+        managed = self.jdk("mise/25.0.1", 25)
+        self.assertEqual(self.pick("java")[0], managed)
+
+    def test_a_java_home_that_is_new_enough_or_set_for_lspq_is_kept(self):
+        self.jdk("brew/opt/openjdk/libexec", 27)
+        new, old = self.jdk("ambient", 25), self.jdk("chosen", 21)
+        self.assertEqual(self.pick("java", JAVA_HOME=new)[0], new)
+        self.assertEqual(self.pick("java", JAVA_HOME=new, LSPQ_JAVA_HOME=old)[0], old)
+
+    def test_kotlin_still_runs_on_java_21(self):
+        self.jdk("brew/opt/openjdk/libexec", 27)
+        old = self.jdk("ambient", 21)
+        self.assertEqual(self.pick("kotlin", JAVA_HOME=old), (old, ""))
+
+    def test_no_java_new_enough_is_said(self):
+        old = self.jdk("ambient", 21)
+        home, said = self.pick("java", JAVA_HOME=old)
+        self.assertEqual(home, old)
+        self.assertIn("WARN no Java 25+ found for jdtls", said)
+
+
 @unittest.skipUnless(shutil.which("pyright-langserver") or os.environ.get("LSPQ_PYRIGHT_LANGSERVER"),
                      "needs pyright-langserver")
 class RealPyright(Project):
@@ -138,6 +195,47 @@ class RealPyright(Project):
         (packages / "venvonly/__init__.py").write_text("def ping() -> int:\n    return 1\n")
         self.main.write_text("from venvonly import ping\n\nvalue = ping()\n")
         self.assertIn("value: int", self.lspq("hover", self.main, 3, 1).stdout)
+
+
+def homebrew_has_java_25():
+    lspq = load()
+    return any((lspq._java_major_version(home / "bin/java") or 0) >= 25
+               for prefix in map(Path, ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"))
+               for home in (prefix / "opt/openjdk/libexec/openjdk.jdk/Contents/Home", prefix / "opt/openjdk/libexec"))
+
+
+@unittest.skipUnless(shutil.which("jdtls") and homebrew_has_java_25(), "needs jdtls and Homebrew's openjdk 25+")
+class RealJdtls(unittest.TestCase):
+    def remove(self, folder):
+        """jdtls still writes its workspace for a moment after the daemon is told to stop."""
+        deadline = time.time() + 20
+        while folder.exists():
+            shutil.rmtree(folder, ignore_errors=time.time() < deadline)
+            time.sleep(0.2)
+
+    def test_references_with_java_21_as_java_home(self):
+        home = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # the daemon's socket path has to stay short
+        self.addCleanup(self.remove, home)
+        (home / "java21/bin").mkdir(parents=True)
+        (home / "java21/bin/java").write_text("#!/bin/sh\necho 'openjdk version \"21.0.2\"' >&2\n")
+        (home / "java21/bin/java").chmod(0o755)
+        root = home / "project"
+        source = root / "src/main/java/demo"
+        source.mkdir(parents=True)
+        (root / "pom.xml").write_text("<project><modelVersion>4.0.0</modelVersion><groupId>d</groupId>"
+                                      "<artifactId>d</artifactId><version>1</version></project>")
+        (source / "A.java").write_text("package demo;\nclass A {\n  static int greet() { return 1; }\n}\n")
+        (source / "B.java").write_text("package demo;\nclass B {\n  int x = A.greet();\n}\n")
+        env = {**os.environ, "HOME": str(home), "JAVA_HOME": str(home / "java21")}
+        env.pop("LSPQ_JAVA_HOME", None)
+
+        def lspq(*args):
+            return subprocess.run([sys.executable, SCRIPT, *map(str, args)], capture_output=True, text=True,
+                                  timeout=100, env=env)
+
+        self.addCleanup(lspq, "--daemon-stop", "--root", root, "--lang", "java")
+        run = lspq("references", source / "A.java", 3, 14, "--root", root, "--daemon")
+        self.assertIn("B.java:3:13", run.stdout, run.stderr)
 
 
 if __name__ == "__main__":

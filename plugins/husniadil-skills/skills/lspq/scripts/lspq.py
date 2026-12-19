@@ -243,7 +243,11 @@ def go_bin(root):
 
 
 JAVA_ROOTS = [HOME / ".local/share/mise/installs/java", HOME / ".asdf/installs/java"]
-JDTLS_MIN_JAVA = 21
+HOMEBREW_PREFIXES = [pathlib.Path(p) for p in
+                     (os.environ.get("HOMEBREW_PREFIX"), "/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew") if p]
+# The JDK each server itself runs on. jdtls 1.64.0 only checks for 21 in its wrapper, but its
+# bundles need 25: under 21 it dies with "Unresolved requirement: org.eclipse.debug.core".
+SERVER_MIN_JAVA = {"java": 25, "kotlin": 21}
 
 
 def _java_major_version(java_bin):
@@ -255,15 +259,22 @@ def _java_major_version(java_bin):
         return None
 
 
-def jdtls_java_home(min_version=JDTLS_MIN_JAVA):
+def homebrew_java_homes():
+    """JAVA_HOME of every Homebrew openjdk. A keg holds it under libexec, inside a .jdk bundle on macOS."""
+    for prefix in HOMEBREW_PREFIXES:
+        for keg in sorted(prefix.glob("opt/openjdk*"), reverse=True):
+            yield keg / "libexec/openjdk.jdk/Contents/Home"
+            yield keg / "libexec"
+
+
+def jdtls_java_home(min_version):
     """jdtls itself needs a JDK >= min_version to RUN — completely independent of
     whatever (possibly much older) JDK the target project compiles against. A version
     manager's ambient $JAVA_HOME, activated for the project's own pin, can be — and on
-    a service pinning e.g. Java 17 or 19, will be — too old for jdtls itself,
-    which then refuses to start at all ("jdtls requires at least Java 21"), not just
-    slowly. Override via $LSPQ_JAVA_HOME; otherwise prefer the ambient JAVA_HOME if
-    it's already new enough, else scan mise/asdf java installs for the newest one that
-    qualifies."""
+    a service pinning e.g. Java 17 or 21, will be — too old for jdtls itself,
+    which then refuses to start at all, not just slowly. Override via $LSPQ_JAVA_HOME;
+    otherwise prefer the ambient JAVA_HOME if it's already new enough, else take the
+    first install that qualifies from mise, asdf, then Homebrew."""
     override = env_path("LSPQ_JAVA_HOME")
     if override:
         return override
@@ -275,6 +286,7 @@ def jdtls_java_home(min_version=JDTLS_MIN_JAVA):
     for root in JAVA_ROOTS:
         if root.exists():
             candidates.extend(sorted(root.iterdir(), reverse=True))
+    candidates.extend(homebrew_java_homes())
     for cand in candidates:
         java_bin = cand / "bin/java"
         if java_bin.is_file() and (_java_major_version(java_bin) or 0) >= min_version:
@@ -290,21 +302,20 @@ def build_env(lang, root):
         # Same fix for the same reason as jdtls (see jdtls_java_home docstring):
         # kotlin-language-server's own wrapper also defaults to a modern JDK but only
         # if $JAVA_HOME is unset — an ambient one pinned old for the *project's*
-        # toolchain would otherwise silently win. Reusing 21+ as the
-        # floor here too: it's a safe superset (a JVM tool that needs less still runs
-        # fine on 21), and empirically untested whether kotlin-language-server's own
-        # minimum is lower, so there's no known-good reason to special-case it down.
-        jh = jdtls_java_home()
+        # toolchain would otherwise silently win. Whether its own minimum is below 21 is
+        # untested.
+        min_java = SERVER_MIN_JAVA[lang]
+        jh = jdtls_java_home(min_java)
         exe = SERVERS[lang]["exe"]
         if jh and jh != env.get("JAVA_HOME"):
             sys.stderr.write(f"lspq: JAVA_HOME={jh} (ambient JAVA_HOME is unset or too old for "
-                             f"{exe}, which needs {JDTLS_MIN_JAVA}+; override via $LSPQ_JAVA_HOME)\n")
+                             f"{exe}, which needs {min_java}+; override via $LSPQ_JAVA_HOME)\n")
         if jh:
             env["JAVA_HOME"] = jh
             paths.insert(0, str(pathlib.Path(jh) / "bin"))
-        elif not env.get("JAVA_HOME"):
-            sys.stderr.write(f"lspq: WARN no Java {JDTLS_MIN_JAVA}+ found for {exe} itself "
-                             f"(checked $JAVA_HOME, mise, asdf) — it will likely fail to start.\n")
+        else:
+            sys.stderr.write(f"lspq: WARN no Java {min_java}+ found for {exe} itself (checked $JAVA_HOME, "
+                             f"mise, asdf, Homebrew) — it will likely fail to start. Set $LSPQ_JAVA_HOME.\n")
     if lang == "go":
         gb = go_bin(root)
         if gb:
