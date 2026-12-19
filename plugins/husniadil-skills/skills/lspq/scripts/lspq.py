@@ -38,6 +38,7 @@ shims) -> newest install under a version manager (mise/asdf). e.g. export
 LSPQ_GOPLS=/path/to/gopls to point at a specific server on any setup.
 """
 import argparse
+import collections
 import contextlib
 import fcntl
 import hashlib
@@ -378,11 +379,32 @@ class LSP:
         self.q = queue.Queue()
         self._id = 0
         self._settings = {}
+        self._unframed = b""  # stdout that was no LSP message, left over when the server stopped
+        self._stderr = collections.deque(maxlen=15)
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=(None if debug else subprocess.DEVNULL), env=env,
+            stderr=(None if debug else subprocess.PIPE), env=env,
             cwd=str(self.root))  # matters for rustup's toolchain proxy (picks up rust-toolchain.toml by cwd)
         threading.Thread(target=self._reader, daemon=True).start()
+        self._stderr_reader = threading.Thread(target=self._read_stderr, daemon=True)
+        self._stderr_reader.start()
+
+    def _read_stderr(self):
+        for line in self.proc.stderr or ():
+            line = line.decode("utf-8", "replace").rstrip()
+            if line and not re.match(r"\s+at ", line):  # a Java stack trace would push out its own message
+                self._stderr.append(line)
+
+    def last_words(self):
+        """How the server ended and what it said, for a server that is gone."""
+        try:
+            how = f"exited with code {self.proc.wait(timeout=2)}"
+        except subprocess.TimeoutExpired:
+            how = "closed its output"
+        self._stderr_reader.join(timeout=1)
+        said = [*self._stderr, *self._unframed[-2000:].decode("utf-8", "replace").split("\n")]
+        said = [line.rstrip()[:300] for line in said if line.strip()]
+        return "\n  ".join([how, *said, *eclipse_log_reason("\n".join(said))])
 
     def _reader(self):
         buf = b""
@@ -392,6 +414,7 @@ class LSP:
                 while b"\r\n\r\n" not in buf:
                     chunk = out.read1(65536)  # read1: return what's available; read(n) would block for a full n
                     if not chunk:
+                        self._unframed = buf
                         return self.q.put(None)
                     buf += chunk
                 head, _, buf = buf.partition(b"\r\n\r\n")
@@ -641,11 +664,28 @@ class LSP:
             self.proc.wait(timeout=2)
         except Exception:
             self.proc.kill()
-        for pipe in (self.proc.stdin, self.proc.stdout):
+        for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             try:
                 pipe.close()
             except Exception:
                 pass
+
+
+def eclipse_log_reason(said):
+    """jdtls only says "An error has occurred. See the log file ...". That log runs to hundreds of
+    lines: keep the capabilities nothing provided (the Java version its bundles need is one), which
+    every other unresolved bundle follows from, or else its last messages. The launchers for other
+    platforms never resolve, which is no reason."""
+    m = re.search(r"See the log file\s+(/.+?\.log)\.?$", said, re.M)
+    try:
+        log = pathlib.Path(m.group(1)).read_text(encoding="utf-8", errors="replace").rpartition("!SESSION")[2]
+    except (AttributeError, OSError):
+        return []
+    lines = [line.strip() for line in log.splitlines()]
+    reason = [ln for ln in lines if ln.startswith("Unresolved requirement: Require-Capability")
+              and "eclipse.platform" not in ln]
+    reason = reason or [ln for ln in lines if ln.startswith("!MESSAGE")][-5:]
+    return list(dict.fromkeys([ln for ln in lines if ln.startswith("java.version=")] + reason))
 
 
 def root_key(root, lang):
@@ -667,6 +707,22 @@ def daemon_paths(root, lang):
     base = DAEMON_DIR / root_key(root, lang)
     return {"sock": base.with_suffix(".sock"), "lock": base.with_suffix(".lock"),
             "log": base.with_suffix(".log"), "pid": base.with_suffix(".pid")}
+
+
+def daemon_alive(paths):
+    try:
+        os.kill(int(paths["pid"].read_text()), 0)
+    except (OSError, ValueError):  # no pid file, or a pid that is gone or somebody else's
+        return False
+    return True
+
+
+def daemon_gone(root, lang, paths):
+    """Exit saying why the daemon stopped, from what it logged since its last spawn."""
+    log = paths["log"].read_text(encoding="utf-8", errors="replace") if paths["log"].exists() else ""
+    said = log.rpartition("--- spawning ")[2].strip().splitlines()[1:][-25:]
+    sys.exit("\n  ".join([f"lspq: the {lang} daemon for {root} stopped before it answered (log: {paths['log']})",
+                          *said]))
 
 
 def jdtls_data_dir(root):
@@ -735,8 +791,8 @@ def spawn_daemon(root, lang, debug, idle):
         cmd.append("--debug")
     logf.write(f"\n--- spawning {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(cmd)} ---\n".encode())
     logf.flush()
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
-                     start_new_session=True, close_fds=True)
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
+                            start_new_session=True, close_fds=True)
 
 
 def run_via_daemon(root, lang, req, debug, idle, spawn_timeout):
@@ -773,12 +829,16 @@ def run_via_daemon(root, lang, req, debug, idle, spawn_timeout):
             resp = quick_check(2.0)  # recheck: did we lose the race, or is it now busy?
             if resp is not None:
                 return resp
-            if not paths["sock"].exists():
+            # A daemon that was killed leaves its socket behind, so the file alone proves nothing.
+            if not paths["sock"].exists() or not daemon_alive(paths):
+                paths["sock"].unlink(missing_ok=True)
                 sys.stderr.write(f"lspq: no daemon for root={root}, spawning "
                                  f"(cold import/index — first call here can take a while)...\n")
-                spawn_daemon(root, lang, debug, idle)
+                daemon = spawn_daemon(root, lang, debug, idle)
                 bind_deadline = time.time() + DAEMON_BIND_WAIT
                 while time.time() < bind_deadline and not paths["sock"].exists():
+                    if daemon.poll() is not None:
+                        daemon_gone(root, lang, paths)
                     time.sleep(DAEMON_SPAWN_POLL)
                 if not paths["sock"].exists():
                     sys.exit(f"lspq: daemon for {root} never created its socket within "
@@ -797,6 +857,8 @@ def run_via_daemon(root, lang, req, debug, idle, spawn_timeout):
             sys.exit(f"lspq: {e}")
         if resp is not None:
             return resp
+        if not daemon_alive(paths):
+            daemon_gone(root, lang, paths)
         time.sleep(DAEMON_SPAWN_POLL)
     sys.exit(f"lspq: daemon for {root} did not come up within {spawn_timeout}s "
              f"(see {paths['log']})")
@@ -986,10 +1048,10 @@ def handle_query(lsp, root, state, req):
         return {"ok": True, "stdout": out.getvalue(), "stderr": err.getvalue()}
     except SystemExit as e:
         return {"ok": False, "stdout": out.getvalue(), "stderr": err.getvalue() + f"{e.code}\n"}
-    except (EOFError, BrokenPipeError) as e:
+    except (EOFError, BrokenPipeError):
         # underlying rust-analyzer process died — surface it, then let the caller's
         # loop see fatal=True and shut the daemon down so the next client respawns fresh.
-        return {"ok": False, "stdout": out.getvalue(), "stderr": err.getvalue() + f"lspq: server died: {e}\n",
+        return {"ok": False, "stdout": out.getvalue(), "stderr": err.getvalue() + f"lspq: server died: {lsp.last_words()}\n",
                 "fatal": True}
     except Exception as e:
         return {"ok": False, "stdout": out.getvalue(), "stderr": err.getvalue() + f"lspq: error: {e}\n"}
@@ -1012,16 +1074,10 @@ def run_daemon_serve(root, lang, debug, idle):
     # pointed at the same -data dir concurrently before run_via_daemon's busy/absent
     # fix existed, because each new daemon unconditionally unlinked+rebound the
     # previous (still-running, just busy) daemon's socket out from under it.
-    if paths["pid"].exists():
-        try:
-            old_pid = int(paths["pid"].read_text().strip())
-            os.kill(old_pid, 0)
-        except (ValueError, ProcessLookupError):
-            pass  # missing/corrupt/stale pid file — safe to proceed
-        else:
-            sys.stderr.write(f"lspqd: a daemon for {root} already appears to be running "
-                             f"(pid {old_pid}); refusing to start a second one.\n")
-            sys.exit(1)
+    if daemon_alive(paths):
+        sys.stderr.write(f"lspqd: a daemon for {root} already appears to be running "
+                         f"(pid {paths['pid'].read_text().strip()}); refusing to start a second one.\n")
+        sys.exit(1)
 
     for p in (paths["sock"], paths["pid"]):
         with contextlib.suppress(FileNotFoundError):
@@ -1045,16 +1101,25 @@ def run_daemon_serve(root, lang, debug, idle):
         # try_daemon_request's busy/absent distinction) instead of "nothing
         # listening" — which used to make it spawn a second daemon on top of a first
         # one that hadn't finished initializing yet.
+        # The pid file comes first: a client that finds the socket reads it to tell busy from gone.
+        paths["pid"].write_text(str(os.getpid()))
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(paths["sock"]))
         server.listen(8)
         server.settimeout(5.0)
-        paths["pid"].write_text(str(os.getpid()))
         sys.stderr.write(f"lspqd: binding root={root} lang={lang} pid={os.getpid()} "
                          f"sock={paths['sock']} — starting {cfg['exe']}...\n")
 
         builder = INIT_OPTIONS.get(lang)
-        lsp.initialize(cfg["timeout"], builder(root) if builder else None)
+        try:
+            lsp.initialize(cfg["timeout"], builder(root) if builder else None)
+        except (EOFError, BrokenPipeError, TimeoutError, RuntimeError) as e:
+            died = isinstance(e, (EOFError, BrokenPipeError))
+            # Logged here and not by sys.exit, which prints only after the cleanup below: the
+            # client reads the log as soon as the pid file is gone.
+            sys.stderr.write(f"lspqd: {cfg['exe']} " + (f"died while starting: {lsp.last_words()}\n" if died
+                                                       else f"did not start: {e}\n"))
+            sys.exit(1)
         sys.stderr.write(f"lspqd: ready root={root} lang={lang} pid={os.getpid()} idle_timeout={idle}s\n")
 
         state = {"lang": lang, "opened": {}, "indexed": False, "settle": cfg["settle"]}

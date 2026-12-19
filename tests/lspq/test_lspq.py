@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The lspq checks: pyright gets the project's venv, its settings pull is answered while lspq waits, LSPQ_GOFLAGS
-wins over GOFLAGS, an empty workspaceSymbol on Python says why, and jdtls runs on a Java new enough for it.
+wins over GOFLAGS, an empty workspaceSymbol on Python says why, jdtls runs on a Java new enough for it, and a server
+that dies under --daemon is said at once.
 
   python3 tests/lspq/test_lspq.py
 
@@ -12,6 +13,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -197,6 +199,108 @@ class RealPyright(Project):
         self.assertIn("value: int", self.lspq("hover", self.main, 3, 1).stdout)
 
 
+# jdtls's part: it answers "initialize", says it is ready, and dies where SERVER_DIES says.
+JDTLS = SERVER.replace(
+    "SECTIONS =", r"""def die():
+    open(os.environ["SERVER_LOG"] + ".log", "w").write(
+        "!SESSION old\n!MESSAGE from an earlier session\n!SESSION new\njava.version=21.0.2\n"
+        "!MESSAGE FrameworkEvent ERROR\n" + "  Unresolved requirement: Require-Bundle: org.example\n" * 300 +
+        "  Unresolved requirement: Require-Capability: eclipse.platform; another machine\n"
+        "  Unresolved requirement: Require-Capability: osgi.ee; JavaSE 25\n" * 2)
+    sys.stderr.write("the reason on stderr\n" + "\tat java.base/Some.frame\n" * 40)
+    sys.stdout.write("An error has occurred. See the log file\n" + os.environ["SERVER_LOG"] + ".log.\n")
+    sys.stdout.flush()
+    sys.exit(13)
+
+if os.environ.get("SERVER_DIES") == "start":
+    die()
+SECTIONS =""").replace(
+    """        send({"id": "pull\"""", """        send({"method": "language/status", "params": {"type": "ServiceReady"}})
+        send({"id": "pull\"""").replace(
+    """    elif msg.get("method") == "exit":""", """    elif msg.get("method") == os.environ.get("SERVER_DIES", "never"):
+        die()
+    elif msg.get("method") == "exit":""")
+
+
+class Daemon(unittest.TestCase):
+    """Runs under a HOME of its own in /tmp, since the daemon's socket lives there and its path has to stay short."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(dir="/tmp")).resolve()
+        self.addCleanup(self.remove)
+        self.source = self.home / "project/src/main/java/demo"
+        self.source.mkdir(parents=True)
+        (self.home / "project/pom.xml").write_text(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>d</groupId>"
+            "<artifactId>d</artifactId><version>1</version></project>")
+        (self.source / "A.java").write_text("package demo;\nclass A {\n  static int greet() { return 1; }\n}\n")
+        (self.source / "B.java").write_text("package demo;\nclass B {\n  int x = A.greet();\n}\n")
+        self.env = {**os.environ, "HOME": str(self.home)}
+        self.env.pop("LSPQ_JAVA_HOME", None)
+
+    def remove(self):
+        """jdtls still writes its workspace for a moment after the daemon is told to stop."""
+        self.lspq("--daemon-stop", "--root", self.home / "project", "--lang", "java")
+        deadline = time.time() + 20
+        while self.home.exists():
+            shutil.rmtree(self.home, ignore_errors=time.time() < deadline)
+            time.sleep(0.2)
+
+    def lspq(self, *args, timeout=100, **env):
+        return subprocess.run([sys.executable, SCRIPT, *map(str, args)], capture_output=True, text=True,
+                              timeout=timeout, env={**self.env, **env})
+
+    def references(self, **options):
+        return self.lspq("references", self.source / "A.java", 3, 14, "--root", self.home / "project", "--daemon",
+                         **options)
+
+
+class DaemonServerDies(Daemon):
+    def setUp(self):
+        super().setUp()
+        server = self.home / "jdtls"
+        server.write_text(JDTLS)
+        server.chmod(0o755)
+        self.env.update(LSPQ_JDTLS=str(server), LSPQ_JAVA_HOME=str(self.home), SERVER_LOG=str(self.home / "log"))
+
+    def test_the_reason_is_said_at_once(self):
+        for when, said in (("start", "jdtls died while starting: exited with code 13"),
+                           ("textDocument/didOpen", "server died: exited with code 13")):
+            with self.subTest(when):
+                run = self.references(SERVER_DIES=when, timeout=20)
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                for line in (said, "the reason on stderr", "java.version=21.0.2"):
+                    self.assertIn(line, run.stderr)
+                self.assertEqual(run.stderr.count("osgi.ee; JavaSE 25"), 1, run.stderr)
+                for noise in ("Some.frame", "Require-Bundle", "eclipse.platform", "!MESSAGE", "Traceback"):
+                    self.assertNotIn(noise, run.stderr)
+
+    def test_the_reason_is_logged_before_the_daemon_is_seen_gone(self):
+        lspq, seen = load(), []
+        project, log = self.home / "project", io.StringIO()
+        with mock.patch.dict(os.environ, {**self.env, "SERVER_DIES": "start"}), \
+                mock.patch.object(lspq, "DAEMON_DIR", self.home / "daemons"), \
+                mock.patch.object(lspq, "jdtls_data_dir", lambda root: self.home), \
+                mock.patch.object(lspq.LSP, "shutdown", lambda lsp: seen.append(log.getvalue())), \
+                mock.patch("sys.stderr", log), self.assertRaises(SystemExit):
+            lspq.run_daemon_serve(project, "java", False, 1)
+        self.assertIn("the reason on stderr", seen[0])
+
+    def test_a_server_that_cannot_run_is_said_at_once(self):
+        (self.home / "jdtls").write_text("#!/nowhere/python\n")
+        run = self.references(timeout=20)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("No such file or directory", run.stderr)
+
+    def test_the_next_call_starts_afresh(self):
+        self.assertEqual(self.references(SERVER_DIES="start", timeout=20).returncode, 1)
+        self.assertEqual(self.references(timeout=20).returncode, 0)
+        [pid] = (self.home / ".cache/lspq/daemons").glob("*.pid")
+        os.kill(int(pid.read_text()), signal.SIGKILL)  # leaves its socket and pid files behind
+        run = self.references(timeout=20)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+
 def homebrew_has_java_25():
     lspq = load()
     return any((lspq._java_major_version(home / "bin/java") or 0) >= 25
@@ -205,36 +309,12 @@ def homebrew_has_java_25():
 
 
 @unittest.skipUnless(shutil.which("jdtls") and homebrew_has_java_25(), "needs jdtls and Homebrew's openjdk 25+")
-class RealJdtls(unittest.TestCase):
-    def remove(self, folder):
-        """jdtls still writes its workspace for a moment after the daemon is told to stop."""
-        deadline = time.time() + 20
-        while folder.exists():
-            shutil.rmtree(folder, ignore_errors=time.time() < deadline)
-            time.sleep(0.2)
-
+class RealJdtls(Daemon):
     def test_references_with_java_21_as_java_home(self):
-        home = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # the daemon's socket path has to stay short
-        self.addCleanup(self.remove, home)
-        (home / "java21/bin").mkdir(parents=True)
-        (home / "java21/bin/java").write_text("#!/bin/sh\necho 'openjdk version \"21.0.2\"' >&2\n")
-        (home / "java21/bin/java").chmod(0o755)
-        root = home / "project"
-        source = root / "src/main/java/demo"
-        source.mkdir(parents=True)
-        (root / "pom.xml").write_text("<project><modelVersion>4.0.0</modelVersion><groupId>d</groupId>"
-                                      "<artifactId>d</artifactId><version>1</version></project>")
-        (source / "A.java").write_text("package demo;\nclass A {\n  static int greet() { return 1; }\n}\n")
-        (source / "B.java").write_text("package demo;\nclass B {\n  int x = A.greet();\n}\n")
-        env = {**os.environ, "HOME": str(home), "JAVA_HOME": str(home / "java21")}
-        env.pop("LSPQ_JAVA_HOME", None)
-
-        def lspq(*args):
-            return subprocess.run([sys.executable, SCRIPT, *map(str, args)], capture_output=True, text=True,
-                                  timeout=100, env=env)
-
-        self.addCleanup(lspq, "--daemon-stop", "--root", root, "--lang", "java")
-        run = lspq("references", source / "A.java", 3, 14, "--root", root, "--daemon")
+        (self.home / "java21/bin").mkdir(parents=True)
+        (self.home / "java21/bin/java").write_text("#!/bin/sh\necho 'openjdk version \"21.0.2\"' >&2\n")
+        (self.home / "java21/bin/java").chmod(0o755)
+        run = self.references(JAVA_HOME=str(self.home / "java21"))
         self.assertIn("B.java:3:13", run.stdout, run.stderr)
 
 
