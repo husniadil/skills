@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The lspq checks: pyright gets the project's venv, its settings pull is answered while lspq waits, LSPQ_GOFLAGS
-wins over GOFLAGS, an empty workspaceSymbol on Python says why, jdtls runs on a Java new enough for it, and a server
-that dies under --daemon is said at once.
+wins over GOFLAGS, an empty workspaceSymbol on Python says why, jdtls runs on a Java new enough for it, a server
+that dies under --daemon is said at once, and a query dropped for a change in the server is asked again.
 
   python3 tests/lspq/test_lspq.py
 
@@ -41,6 +41,7 @@ def send(msg):
     sys.stdout.buffer.write(b"Content-Length: %%d\r\n\r\n%%s" %% (len(data), data))
     sys.stdout.buffer.flush()
 
+modified = int(os.environ.get("SERVER_MODIFIED", 0))
 SECTIONS = ["python", "python.analysis", "python.missing.deeper", None]
 while (msg := read()) is not None:
     with open(os.environ["SERVER_LOG"], "a") as log:
@@ -50,6 +51,9 @@ while (msg := read()) is not None:
         send({"id": "pull", "method": "workspace/configuration", "params": {"items": items}})
     elif msg.get("method") == "exit":
         break
+    elif modified and msg.get("method") == "textDocument/hover":
+        modified -= 1
+        send({"id": msg["id"], "error": {"code": -32801, "message": "content modified"}})
     elif "method" in msg and "id" in msg:
         send({"id": msg["id"], "result": [] if msg["method"] == "workspace/symbol" else None})
 """ % sys.executable
@@ -108,6 +112,18 @@ class StandInServer(Project):
         _, received = self.run_op("hover", self.main, 1, 1)
         order = [m.get("method", m.get("id")) for m in received]
         self.assertLess(order.index("pull"), order.index("textDocument/hover"), order)
+
+    def test_a_query_the_server_dropped_for_a_change_is_asked_again(self):
+        with mock.patch.dict(os.environ, SERVER_MODIFIED="2"):
+            run, received = self.run_op("hover", self.main, 1, 1)
+        self.assertIn("(no hover info)", run.stdout)
+        self.assertEqual([m.get("method") for m in received].count("textDocument/hover"), 3)
+
+    def test_a_query_the_server_keeps_dropping_fails(self):
+        run = self.lspq("hover", self.main, 1, 1, "--settle", "0", LSPQ_PYRIGHT_LANGSERVER=str(self.server),
+                        SERVER_LOG=str(self.log), SERVER_MODIFIED="99")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("content modified", run.stderr)
 
     def test_empty_workspace_symbol_on_python_says_why(self):
         run, _ = self.run_op("workspaceSymbol", self.main, "--query", "value")

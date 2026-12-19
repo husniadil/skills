@@ -370,6 +370,11 @@ def project_root(path, lang, override):
     return start
 
 
+# The server's state changed while it worked on the request, which rust-analyzer still does for a
+# moment after it reports its indexing done. The answer is to ask again.
+CONTENT_MODIFIED = -32801
+
+
 class LSP:
     """Minimal stdio JSON-RPC LSP client: framed I/O on a reader thread, request/reply by id."""
 
@@ -443,7 +448,7 @@ class LSP:
     def notify(self, method, params):
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def request(self, method, params, timeout):
+    def request(self, method, params, timeout, retries=10):
         self._id += 1
         rid = self._id
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
@@ -451,7 +456,7 @@ class LSP:
         while True:
             remaining = deadline - time.time()
             if remaining <= 0:
-                raise TimeoutError(f"no response to {method} (id {rid}) within {timeout}s")
+                raise TimeoutError(f"no response to {method} (id {rid}) within {timeout:.0f}s")
             try:
                 msg = self.q.get(timeout=min(remaining, 1.0))
             except queue.Empty:
@@ -462,6 +467,9 @@ class LSP:
                 self._answer(msg)
             elif msg.get("id") == rid:               # our response
                 if "error" in msg:
+                    if msg["error"].get("code") == CONTENT_MODIFIED and retries:
+                        time.sleep(0.5)
+                        return self.request(method, params, deadline - time.time(), retries - 1)
                     raise RuntimeError(msg["error"])
                 return msg.get("result")
             # else: notification or unrelated response -> ignore
