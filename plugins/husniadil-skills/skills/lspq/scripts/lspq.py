@@ -313,13 +313,13 @@ def build_env(lang, root):
         # vendor/modules.txt can be out of sync with go.mod.
         # `-mod=mod` makes gopls fall back to the module cache instead of failing with
         # "no package metadata" / "inconsistent vendoring". Only relevant when a vendor dir
-        # exists — don't override module resolution elsewhere. Override via LSPQ_GOFLAGS.
-        if "GOFLAGS" not in env:
-            if os.environ.get("LSPQ_GOFLAGS"):
-                env["GOFLAGS"] = os.environ["LSPQ_GOFLAGS"]
-            elif (pathlib.Path(root) / "vendor").exists():
-                env["GOFLAGS"] = "-mod=mod"
-                sys.stderr.write("lspq: GOFLAGS=-mod=mod (vendor/ present; set LSPQ_GOFLAGS to override)\n")
+        # exists — don't override module resolution elsewhere. LSPQ_GOFLAGS is an explicit
+        # override, so it wins even when the shell already exports GOFLAGS.
+        if os.environ.get("LSPQ_GOFLAGS"):
+            env["GOFLAGS"] = os.environ["LSPQ_GOFLAGS"]
+        elif "GOFLAGS" not in env and (pathlib.Path(root) / "vendor").exists():
+            env["GOFLAGS"] = "-mod=mod"
+            sys.stderr.write("lspq: GOFLAGS=-mod=mod (vendor/ present; set LSPQ_GOFLAGS to override)\n")
     if paths:
         env["PATH"] = os.pathsep.join([*paths, env.get("PATH", "")])
     return env
@@ -366,6 +366,7 @@ class LSP:
         self.debug = debug
         self.q = queue.Queue()
         self._id = 0
+        self._settings = {}
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=(None if debug else subprocess.DEVNULL), env=env,
@@ -434,12 +435,39 @@ class LSP:
     def _answer(self, msg):
         method = msg["method"]
         if method == "workspace/configuration":
-            result = [{} for _ in msg.get("params", {}).get("items", [])]
+            # pyright pulls its settings this way and ignores the didChangeConfiguration
+            # push, so an empty answer here silently loses the project's venv.
+            result = [self._resolve_section(item.get("section"))
+                      for item in msg.get("params", {}).get("items", [])]
         elif method == "workspace/workspaceFolders":
             result = [{"uri": uri(self.root), "name": self.root.name}]
         else:
             result = None  # registerCapability, workDoneProgress/create, etc.
         self._send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+    def _resolve_section(self, section):
+        """The stored settings under a dotted section (e.g. "python.analysis"), or {}."""
+        node = self._settings
+        for part in section.split(".") if section else []:
+            if not isinstance(node, dict) or part not in node:
+                return {}
+            node = node[part]
+        return node
+
+    def pump(self, duration):
+        """Wait `duration` seconds while answering the server's requests. A bare sleep leaves
+        its workspace/configuration pull unanswered, so pyright only starts analysing once the
+        first query is already waiting on it."""
+        deadline = time.time() + duration
+        while (remaining := deadline - time.time()) > 0:
+            try:
+                msg = self.q.get(timeout=remaining)
+            except queue.Empty:
+                return
+            if msg is None:
+                return  # server closed connection; let the caller's next request surface it
+            if "method" in msg and "id" in msg:
+                self._answer(msg)
 
     def wait_for_indexing(self, max_wait):
         """rust-analyzer-specific: a flat sleep can't tell warm-cache (fast) apart from
@@ -580,6 +608,7 @@ class LSP:
             },
             "initializationOptions": init_options or {},
         }, timeout)
+        self._settings = (init_options or {}).get("settings", {})  # served on workspace/configuration pulls
         self.notify("initialized", {})
         if init_options and "settings" in init_options:
             self.notify("workspace/didChangeConfiguration", {"settings": init_options["settings"]})
@@ -879,9 +908,14 @@ def dispatch_query(lsp, root, lang, path, op, pos, query, timeout):
     elif op == "documentSymbol":
         print_symbols(lsp.request("textDocument/documentSymbol", td, timeout))
     elif op == "workspaceSymbol":
-        for s in lsp.request("workspace/symbol", {"query": query}, timeout) or []:
+        syms = lsp.request("workspace/symbol", {"query": query}, timeout) or []
+        for s in syms:
             kind = SYMBOL_KINDS.get(s.get("kind"), s.get("kind"))
             print(f"  {kind} {s.get('name')}  {loc_str(s.get('location', {}), root)}")
+        if not syms and lang == "python":
+            sys.stderr.write("lspq: NOTE workspace/symbol returned nothing, which is expected on Python: pyright "
+                             "does not list project symbols by name here. Use `grep` to search by name, "
+                             "`documentSymbol` to outline a file, or `references`/`definition` from a position.\n")
     else:
         sys.exit(f"lspq: unknown op: {op}")
 
@@ -1164,7 +1198,7 @@ def main():
             sys.stderr.write(f"lspq: waiting for rust-analyzer indexing (up to {settle}s)...\n")
             lsp.wait_for_indexing(settle)
         elif settle:
-            time.sleep(settle)
+            lsp.pump(settle)
 
         dispatch_query(lsp, root, lang, path, a.op, pos, a.query, timeout)
     finally:
