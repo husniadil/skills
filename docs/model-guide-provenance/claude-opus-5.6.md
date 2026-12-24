@@ -20,6 +20,11 @@ Anthropic released Claude Opus 5.6 on 2026-12-21. Sources, all fetched on 2026-1
   note and what it does to plans and estimates, context editing without a warning, the
   64,000 `max_tokens` at `xhigh` and `max`, and the reply to mixed server and client tool
   calls.
+- Preserved thinking and Prefix checks:
+  https://platform.claude.com/docs/en/build-with-claude/preserved-thinking
+  https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+  Source of which models read whose thinking blocks, the 400 on every account, and the
+  Message Batches exception.
 - Mid-conversation system messages:
   https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages
   Source of the two lines that introduce a message placed after tool results.
@@ -30,8 +35,8 @@ Anthropic released Claude Opus 5.6 on 2026-12-21. Sources, all fetched on 2026-1
   lines, the second of the code-review coverage block.
 
 This skill ran no probes on Opus 5.6. The effects quoted in the guide are Anthropic's own
-measurements. The blocks carried over from earlier Opus guides rest on Anthropic's advice to
-keep Opus 5.5 prompts, and on this skill's probes of those blocks on Opus 5.5
-([claude-opus-5.5.md](claude-opus-5.5.md)).
+measurements. The two blocks carried over from earlier Opus guides rest on Anthropic's advice
+to keep Opus 5.5 prompts. This skill probed the code-review block on Opus 5.5
+([claude-opus-5.5.md](claude-opus-5.5.md)) and has not probed the continuation message.
 
 The Always include, Avoid and failure-mode lists are this skill's synthesis of these sources, and the delegation template is its own heuristic.

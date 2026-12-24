@@ -150,8 +150,8 @@ message right after a tool result, can be treated as untrusted text and ignored.
 - Thinking blocks work only in the account that produced them, or in one linked to it.
   Replay each stored conversation through the same account.
 - Haiku 5.5 reads thinking blocks from Haiku 4.5, Sonnet 5, Opus 4.8, and earlier models.
-  It does not read blocks from Opus 5, Opus 5.5, Opus 5.6, Sonnet 5.5, or the Fable and
-  Mythos models.
+  It does not read blocks from Opus 5, Opus 5.5, Opus 5.6, Sonnet 5.5, Sonnet 5.6, or the
+  Fable and Mythos models.
   The API drops those blocks before the model sees the request, and the request succeeds.
 
 ### Chatbots and support assistants
