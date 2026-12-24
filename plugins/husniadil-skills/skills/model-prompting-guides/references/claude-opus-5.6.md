@@ -17,19 +17,21 @@ What the API does on this model, which decides what a prompt can rely on:
 - An assistant prefill and the sampling parameters (`temperature`, `top_p`, `top_k`) return
   a 400.
 - Conversations are append-only. A request that sends thinking blocks back after `system`,
-  `tools`, or an earlier message changed returns a 400 by default, on every account.
+  `tools`, or an earlier message changed returns a 400 by default, on every account. A
+  Message Batches item gets no error, and the API can drop those blocks instead.
 - It reads thinking blocks from Opus 5.5, Sonnet 5.6, Haiku 5.5, earlier models in those
   classes, Fable 5.2 and Mythos 5.2. No other model reads its blocks, so a fallback or a
   switch away runs without that reasoning. The blocks work only in the account that produced
   them or a linked one.
 - Structured outputs and strict tools can end with `stop_reason: "schema_enforcement_failed"`.
-  Check it before parsing. Most keywords outside JSON Schema, such as `nullable`, return a
-  400.
+  Check it before parsing. Amazon Bedrock returns an error instead. Most keywords outside
+  JSON Schema, such as `nullable`, return a 400.
 - The API adds a note with the model's writing speed to the system prompt, and nothing turns
   it off. The model uses it for time estimates.
 - With `display: "summarized"`, each summary arrives only after the reasoning ends. Text
   between tool calls comes back as `text` blocks when short and as progress-update `thinking`
-  blocks when longer, which are empty unless the request sets `display: "updates"`.
+  blocks when longer. Those are empty by default. `display: "updates"` fills them and keeps
+  the reasoning hidden, and `"summarized"` fills them mixed with reasoning summaries.
 - Context editing clears old tool results without warning the model first.
 - Safety classifiers can decline a request with `stop_reason: "refusal"`. The categories
   include `bio`, `cyber`, `cryptanalysis`, `frontier_llm` and `reasoning_extraction`.
@@ -105,6 +107,9 @@ Your task list still has open items: [name them]. Continue with them. If one is 
 say what is blocking it.
 ```
 
+If a background command or subagent is still running, wait for it and return its output as the
+next user message instead.
+
 If turns still end early with nobody there to answer, use the turn-ending block in
 [claude-opus-5.5.md](claude-opus-5.5.md) from the first request.
 
@@ -128,7 +133,7 @@ and keep working if the user asked you to.
 ```
 
 Where commands run past 5 minutes, use the 1-hour prompt cache. It cut the cost of such tasks
-by about 20-25%.
+by about 20-25%. Writes to it cost more, so leave it out where commands are short.
 
 ### Messages that arrive while it works
 
@@ -216,7 +221,9 @@ them.
 
 Told that a classifier stopped its response, the model may call the refusal a mistake. Send
 this in the next user message, after an error `tool_result` for each tool call that did not
-run. It can leave other parts of the stopped request unfinished.
+run. If you kept none of the stopped response, add it as a `text` block at the end of your last
+user message instead. It can leave other parts of the stopped request unfinished, and a
+conversation that keeps the refused request can be refused again.
 
 ```text
 Your response above was stopped by a safety classifier - this is not a tool or API error. The
