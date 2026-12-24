@@ -37,6 +37,10 @@ OpenAI publishes no prompting guidance written for GPT-6.1 Terra. Sources, read 
   all GPT-5.6 models).
 - GPT-6.1 Terra model page (https://developers.openai.com/api/docs/models/gpt-6.1-terra): the description, effort
   values, the `medium` default, modalities, cached-input rate, and 12-hour cache retention.
+  Re-read on 2026-12-24 for the token limits and the higher rate past 272K input tokens.
+- The live Codex model catalog, read on 2026-12-24 through a proxenos daemon on a ChatGPT
+  Business account: `gpt-6.1-terra` at 500000 tokens. No OpenAI page found states Terra's
+  default context in Codex. A free account's catalog did not list Terra on that date.
 
 The 2026-11-13 rewrite dropped "start with `medium` and raise it only if the gain is worth
 it", which no current developers.openai.com page carries, and reworked the Always include

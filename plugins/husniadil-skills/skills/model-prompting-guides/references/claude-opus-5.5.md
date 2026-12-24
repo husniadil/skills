@@ -1,7 +1,9 @@
 # Claude Opus 5.5 prompting guide
 
 Rules for writing a task prompt for an agent or subagent running Claude Opus 5.5
-(`claude-opus-5-5`).
+(`claude-opus-5-5`). Claude Opus 5.6 succeeds it. Use
+[claude-opus-5.6.md](claude-opus-5.6.md) for `claude-opus-5-6`. This file stays for agents
+still running Opus 5.5.
 
 Anthropic says Opus 5 prompts perform well on Opus 5.5 without changes. This file holds the
 Opus 5 blocks worth keeping and what is specific to Opus 5.5.

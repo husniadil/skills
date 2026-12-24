@@ -14,6 +14,9 @@ Last cross-checked: 2026-11-13. Sources:
   https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2
   Source of the API facts: always-on thinking, the forced `tool_choice` 400, the prefix
   check on every account, which models read its thinking blocks, and the fallback targets.
+- Claude Opus 5.6 migration guide, fetched 2026-12-24:
+  https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+  Source of Opus 5.6 reading Fable 5.2 and Mythos 5.2 thinking blocks.
 - Migrating to Claude Fable 5.2 (copy bundled with the claude-api skill, read 2026-11-13):
   source of the prefill and sampling 400s, and of the `max_tokens` stop after a thinking
   block. It differs from the public page in places, and the guide follows the public page.

@@ -31,17 +31,18 @@ OpenAI released GPT-6.3 Astra on 2026-12-11. Sources, all read on 2026-12-13:
   Long-running work (https://learn.chatgpt.com/docs/long-running-work) and Models in Codex
   (https://learn.chatgpt.com/docs/models): following conventions and recognizing when input
   is needed, `/persistent` and `/goal`, waiting for input, Light effort, and
-  `model_context_window` up to 872,000.
+  `model_context_window` up to 872,000. Models in Codex, re-read on 2026-12-24, gives the
+  272,000 default context in Codex.
 
 Measured: on 2026-12-13 a proxenos daemon on a ChatGPT Business account listed
 `gpt-6.3-astra` at 272000 tokens. Three four-turn conversations per arm with about 22,000
 constant tokens read nothing from the cache on nine later turns when the system prompt went
 in `instructions`, and the whole prefix on nine of nine as a `developer` message.
 
-Not confirmed, so left out of the guide: the default effort, the default context in Codex,
-mid-turn steering by name outside persistent reasoning, and whether `temperature`, `top_p`,
-`top_logprobs`, or tool calling through Chat Completions are refused. The 6.3 pages state
-none of these. A 400 at `none` or `minimal` is inferred from the list of accepted values.
-OpenAI publishes no Codex prompting guide for 6.3; learn.chatgpt.com lists one for 6.2 only.
+Not confirmed, so left out of the guide: the default effort, mid-turn steering by name
+outside persistent reasoning, and whether `temperature`, `top_p`, `top_logprobs`, or tool
+calling through Chat Completions are refused. The 6.3 pages state none of these. A 400 at
+`none` or `minimal` is inferred from the list of accepted values. OpenAI publishes no Codex
+prompting guide for 6.3; learn.chatgpt.com lists one for 6.2 only.
 
 The Always include, Avoid and failure-mode lists are this skill's synthesis of these sources, and the delegation template is its own heuristic.

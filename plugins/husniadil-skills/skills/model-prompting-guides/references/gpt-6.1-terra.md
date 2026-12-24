@@ -18,6 +18,9 @@ What the API does on this model, which decides what a prompt can rely on:
 - With effort above `none`, `temperature`, `top_p`, `top_logprobs`, and `logprobs` are not
   supported.
 - Input is text and images. Audio and video are not supported.
+- The API context window is 1,050,000 tokens, with at most 922,000 input and 128,000
+  output. Past 272,000 input tokens, the whole request is billed at a higher rate.
+- In Codex, the default context is 500,000 tokens.
 - OpenAI lists the Responses API's Multi-agent beta for GPT-6.2 Astra and Sol, GPT-6.1 Sol
   and the GPT-5.6 models, not for Terra. Subagents go through your own harness.
 - Cached input is billed at 5% of the input rate. 12-hour cache retention is available

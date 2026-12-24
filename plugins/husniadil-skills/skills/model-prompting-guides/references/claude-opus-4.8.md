@@ -1,8 +1,8 @@
 # Claude Opus 4.8 prompting guide
 
 Rules for writing a task prompt for an agent or subagent running Claude Opus 4.8
-(`claude-opus-4-8`). Claude Opus 5 and Claude Opus 5.5 succeed it. This file stays for agents
-still running Opus 4.8.
+(`claude-opus-4-8`). Claude Opus 5, Claude Opus 5.5 and Claude Opus 5.6 succeed it. This file
+stays for agents still running Opus 4.8.
 
 What the API does on this model, which decides what a prompt can rely on:
 

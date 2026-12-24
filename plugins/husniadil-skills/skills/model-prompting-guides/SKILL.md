@@ -1,6 +1,6 @@
 ---
 name: model-prompting-guides
-description: Model-specific prompting rules for Claude Fable 5.2, Claude Fable 5.1, Claude Fable 5, Claude Opus 5.5, Claude Opus 5, Claude Opus 4.8, Claude Sonnet 5.5, Claude Sonnet 5, Claude Haiku 5.5, Claude Haiku 4.5, GPT-5.6 (Sol, Terra, Luna), GPT-6 Astra, GPT-6 Sol, GPT-6 Luna, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.3 Astra. Use every time you spawn, run, or delegate to a subagent or a new agent, before writing its prompt, and when writing or debugging a prompt, system prompt, tool policy, autonomy rule, or output contract for one of these models.
+description: Model-specific prompting rules for Claude Fable 5.2, Claude Fable 5.1, Claude Fable 5, Claude Opus 5.6, Claude Opus 5.5, Claude Opus 5, Claude Opus 4.8, Claude Sonnet 5.5, Claude Sonnet 5, Claude Haiku 5.5, Claude Haiku 4.5, GPT-5.6 (Sol, Terra, Luna), GPT-6 Astra, GPT-6 Sol, GPT-6 Luna, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.3 Astra. Use every time you spawn, run, or delegate to a subagent or a new agent, before writing its prompt, and when writing or debugging a prompt, system prompt, tool policy, autonomy rule, or output contract for one of these models.
 ---
 
 # Model prompting guides
@@ -13,6 +13,7 @@ change, a delegation template, and the fix for each known failure mode.
 - Claude Fable 5.2: [references/claude-fable-5.2.md](references/claude-fable-5.2.md)
 - Claude Fable 5.1: [references/claude-fable-5.1.md](references/claude-fable-5.1.md)
 - Claude Fable 5: [references/claude-fable-5.md](references/claude-fable-5.md)
+- Claude Opus 5.6: [references/claude-opus-5.6.md](references/claude-opus-5.6.md)
 - Claude Opus 5.5: [references/claude-opus-5.5.md](references/claude-opus-5.5.md)
 - Claude Opus 5: [references/claude-opus-5.md](references/claude-opus-5.md)
 - Claude Opus 4.8: [references/claude-opus-4.8.md](references/claude-opus-4.8.md)

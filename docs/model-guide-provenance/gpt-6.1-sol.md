@@ -40,6 +40,8 @@ unless noted:
   tools with parallel tool calls in Multi-agent mode is on the Async tool calling page.
 - GPT-6.1 Sol model page (https://developers.openai.com/api/docs/models/gpt-6.1-sol): effort values, the
   `medium` default, tool calling only through Responses, and the 5% cached-input rate.
+  Re-read on 2026-12-24 for the token limits, the higher rate past 272K input tokens, and the
+  500K default context in Codex.
 - Introducing GPT-6.1 Sol (openai.com/index/introducing-gpt-6-1-sol/), read on 2026-10-03:
   the transparency and intent-respecting claims. openai.com returned 403 to scripted
   fetches on 2026-11-13, so these were not re-checked.
