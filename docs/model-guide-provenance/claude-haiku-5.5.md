@@ -16,6 +16,9 @@ Last cross-checked: 2026-11-13. Sources, all read on 2026-11-13:
   The copy bundled with the claude-api skill. Source of the 400 errors, the sampling rules,
   the refusal categories, the account and model binding of thinking blocks, and the
   mid-conversation system message rules.
+- Claude Opus 5.6 migration guide, fetched 2026-12-24:
+  https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+  Source of Opus 5.6's thinking blocks carrying over to no other model.
 - Probes, run 2026-11-13 on one account. Wording: the "must" and imperative registers, 10
   samples each, both 10 of 10 (a ceiling, so no difference shown). Date: the newest-turn rule
   and the changed-`system` rule, 10 samples each with thinking blocks in history, and 10 each

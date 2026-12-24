@@ -21,6 +21,9 @@ What the API does on this model, which decides what a prompt can rely on:
   `minimal` are not supported. A request moving from either starts at `low`.
 - Tool calling needs the Responses API. Chat Completions takes requests without tools.
 - `temperature`, `top_p`, `top_logprobs`, and `logprobs` are not supported.
+- The API context window is 1,050,000 tokens, with at most 922,000 input and 128,000
+  output. Past 272,000 input tokens, the whole request is billed at a higher rate.
+- In Codex, the default context is 500,000 tokens.
 - The Responses API's Multi-agent beta is available (see Subagents). OpenAI lists it for
   GPT-6.2 Astra and Sol, GPT-6.1 Sol and the GPT-5.6 models.
 - `reasoning.context: "all_turns"` lets the model reuse compatible reasoning from earlier

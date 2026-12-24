@@ -21,8 +21,8 @@ What the API does on this model, which decides what a prompt can rely on:
 - The prefix check applies on every account. A request that sends thinking blocks back
   after `system`, `tools` or an earlier message changed returns a 400 with "The block is
   bound to a different conversation".
-- Only Fable 5.2 and Mythos 5.2 read Fable 5.2 thinking blocks. A fallback or a switch to
-  any other model, Fable 5.1 and Opus 5.5 included, runs without that reasoning.
+- Only Fable 5.2, Mythos 5.2 and Opus 5.6 read Fable 5.2 thinking blocks. A fallback or a
+  switch to any other model, Fable 5.1 and Opus 5.5 included, runs without that reasoning.
 - The updates the model writes between tool calls come back as progress-update `thinking`
   blocks, which are empty at the default `display: "omitted"`.
 - Safety classifiers can decline a request with `stop_reason: "refusal"`.

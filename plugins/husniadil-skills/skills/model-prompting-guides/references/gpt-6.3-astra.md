@@ -23,7 +23,8 @@ What the API does on this model, which decides what a prompt can rely on:
 - Async tool calling is available, as on every model from GPT-6 Astra on.
 - The API context window is 1,050,000 tokens, with at most 922,000 input and 128,000
   output. Past 272,000 input tokens, the whole request is billed at a higher rate.
-- In Codex, `model_context_window` in `config.toml` raises the context up to 872,000.
+- In Codex, the default context is 272,000 tokens. `model_context_window` in `config.toml`
+  raises it up to 872,000.
 - Editing earlier conversation items, switching model family or to a less capable model,
   or changing the end user or organization drops the reasoning items.
 - Top-level `instructions` is appended after `input` and billed at the uncached rate.

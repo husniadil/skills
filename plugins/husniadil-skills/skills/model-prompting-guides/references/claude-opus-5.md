@@ -1,9 +1,10 @@
 # Claude Opus 5 prompting guide
 
 Rules for writing a task prompt for an agent or subagent running Claude Opus 5
-(`claude-opus-5`). Claude Opus 5.5 succeeds it, and Anthropic says Opus 5 prompts perform
-well there without changes. Use [claude-opus-5.5.md](claude-opus-5.5.md) for
-`claude-opus-5-5`. This file stays for agents still running Opus 5.
+(`claude-opus-5`). Claude Opus 5.5 and Claude Opus 5.6 succeed it, and Anthropic says Opus 5
+prompts perform well on Opus 5.5 without changes. Use [claude-opus-5.5.md](claude-opus-5.5.md)
+for `claude-opus-5-5` and [claude-opus-5.6.md](claude-opus-5.6.md) for `claude-opus-5-6`. This
+file stays for agents still running Opus 5.
 
 What the API does on this model, which decides what a prompt can rely on:
 
